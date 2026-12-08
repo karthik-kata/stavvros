@@ -7,7 +7,7 @@ The drift inbox, built for a quick look first and detail on demand:
 3. **Evidence** (collapsed): the doc and code excerpts.
 4. **How Stavvros found this** (collapsed): AST and LLM steps, confidence and rule.
 
-The system map and the assistant preview are secondary views.
+The overview and the system map are secondary views.
 
 Needs the drift service on port 8100. See `../drift-service/README.md`.
 

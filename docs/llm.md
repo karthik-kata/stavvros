@@ -52,7 +52,29 @@ Prompts share `SYSTEM_BASE` (careful, literal, JSON only, say when evidence is i
 
 It is tuned to how the acme-shop docs are written. It will miss claims a real model would catch on other codebases. Use it for tests and offline demos.
 
-## Swapping in a real model
+## Gemini (`llm/gemini.py`)
+
+Put the key in `drift-service/.env` (copy `.env.example`) and restart the service:
+
+```
+GEMINI_API_KEY=your-key
+```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | — | Selects Gemini automatically unless `STAVVROS_LLM` is set |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Any model that supports `generateContent` |
+| `GEMINI_SUMMARIES` | off | `1` lets Gemini write titles and impact lines too (about twice the calls) |
+
+`.env` is read only by the service (`create_app`), never by tests or `build_container`. Variables already in the environment win.
+
+- **Data leaving the machine:** doc sentences and the candidate code facts (names, values, comments, route signatures, docstrings). Not whole files. Google's terms say unpaid-tier content may be used to improve its products and may be read by human reviewers, and not to submit confidential or personal information.
+- **Calls:** about 30 for a first scan of acme-shop. Answers are cached on disk as they arrive, so rescans only pay for changed text.
+- **Rate limits:** on 429 or 5xx it waits (as long as Google asks, if it says) and retries up to 5 times. A used-up daily quota, a bad key or a bad model name fails at once; the exact checks still run, and the scan shows one warning. Free limits vary by account: see https://aistudio.google.com/rate-limit.
+- **402, credits depleted:** the key's project is linked to a prepay billing account with no credit. It does not fall back to the free tier by itself; use a key from an unbilled project, or unlink billing.
+- **Not yet verified live.** It is tested against a stand-in for the endpoint (`tests/test_gemini.py`). The first run with a real key is the real test of both the connection and the prompts.
+
+## Swapping in another model
 
 1. Write one class:
 

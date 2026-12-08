@@ -2,13 +2,15 @@
 
 ## Limitations today
 
-- **Mock LLM only.** The real-model classes in `docs/llm.md` are sketches that have not been run. The mock's regexes are tuned to acme-shop's wording.
+- **No real model verified.** The Gemini backend has not been run with a real key, and the other classes in `docs/llm.md` are sketches. The default stand-in's regexes are tuned to acme-shop's wording.
+- **Service-to-service checks read simple code only.** Payloads built at runtime, Pydantic objects passed as `json=body.model_dump()`, nested fields and response lists are skipped.
 - **Python/FastAPI only.** The extractor understands FastAPI routers, Pydantic models, `Enum`s, `httpx` clients, `publish(...)` and `@subscribe(...)`. Other frameworks and languages need new extractors producing the same `CodeFact` kinds.
 - **Markdown docs only**, with endpoint tables in a fixed column format and enum lists in one line. No Google Docs, Notion or Confluence.
 - **Retrieval is keyword overlap.** Fine for a small codebase; a large one needs embeddings or symbol-aware search.
 - **One constant per claim.** Rules implemented across several values or functions are judged only through the best-matching fact.
 - **Review is simulated.** "Send" writes a diff file; "Approve" writes to disk. No PRs, webhooks or notifications.
-- **Single user**, configured by env var. No auth on the API. Anyone who can reach the service can scan any folder it can read.
+- **No sign-in.** "View as" shapes views and is not security. The API is limited to this machine's UI origin and host, but anything running locally can still use it.
+- **Risk weights are hand-set** and unvalidated.
 - **Full rescans.** Every scan recomputes everything; see "Not built yet: incremental scans" in `docs/repositories.md`.
 - **Service discovery is a heuristic** for repos without `stavvros.json` (FastAPI only).
 - **Path-parameter names** are ignored when matching routes (`{id}` = `{order_id}`), which avoids the false positives of the old engine but would miss a genuine parameter rename.
@@ -16,13 +18,14 @@
 ## Next steps, roughly in order
 
 0. Incremental scans: hash files, re-extract and re-judge only what changed (`docs/repositories.md`).
-1. Implement and evaluate a real backend (Claude API or a local model) against acme-shop; write a looser test suite for it.
-2. Expose `/api/context` as an MCP tool so coding assistants get drift warnings while they work.
-3. Git integration: scan on push, open the drafted change as a PR, resolve on merge.
-4. Doc sources beyond markdown (Google Docs via API, Notion).
-5. A second language extractor (TypeScript/Express) behind the same `CodeFact` schema.
-6. Usage signal: count how often assistants read each stale doc and use it in severity.
-7. Evaluate with users: walk developers and PMs through the inbox and measure time to understand and decide a drift (see the storyboards and test questions in `archive/mentor-demo/drift-ux.html`).
+1. Run the user test kit (`docs/user-testing/`) and iterate on `docs/usability-audit.md`.
+2. Run Gemini with a real key, evaluate it against acme-shop, tune the prompts, and write a looser test suite for it.
+3. Build an accuracy set from real repos, seeded by the "this is wrong" reports.
+4. Git integration: scan on push, open the drafted change as a PR, resolve on merge.
+5. Expose `/api/context` as an MCP tool so coding assistants get drift warnings while they work.
+6. Real sign-in (a new `IdentityProvider`), deployment, CI.
+7. Rank code *changes* by danger (needs git diffs and incremental scans), then a fast model behind `RiskScorer`, escalating high-risk or uncertain items to a stronger model.
+8. Doc sources beyond markdown; a second language extractor; class-based config values.
 
 ## Prior work (in `archive/`)
 

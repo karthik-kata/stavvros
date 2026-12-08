@@ -25,27 +25,45 @@ export function SystemMap({ graph, drifts, focus, onOpenDrift }: { graph: Graph;
     const hasDrift = (ids: string[]) => ids.some((i) => activeIds.has(i));
     const nodes = graph.nodes.filter((n) => !onlyDrift || hasDrift(n.drift_ids) || n.type === 'service');
     const ids = new Set(nodes.map((n) => n.id));
-    const services = nodes.filter((n) => n.type === 'service');
+    const services = nodes.filter((n) => n.type === 'service' && !n.outside);
     const docs = nodes.filter((n) => n.type === 'doc');
     const COL = 250;
+    const routesOf = (name: string) => nodes.filter((n) => n.type === 'route' && n.service === name);
     const layoutPos: Record<string, { x: number; y: number }> = {};
-    services.forEach((sv, i) => {
-      layoutPos[sv.id] = { x: i * COL, y: 160 };
-      nodes.filter((n) => n.type === 'route' && n.service === sv.label)
-        .forEach((r, j) => { layoutPos[r.id] = { x: i * COL, y: 240 + j * 64 }; });
+    // Past five services, wrap into rows of four (a team's services sit next to each other).
+    const per = services.length > 5 ? 4 : Math.max(1, services.length);
+    const rows = Array.from({ length: Math.ceil(services.length / per) || 1 }, (_, r) => services.slice(r * per, (r + 1) * per));
+    let top = 0;
+    const placedDocs = new Set<string>();
+    rows.forEach((row) => {
+      row.forEach((sv, i) => {
+        layoutPos[sv.id] = { x: i * COL, y: top + 160 };
+        routesOf(sv.label).forEach((r, j) => { layoutPos[r.id] = { x: i * COL, y: top + 240 + j * 64 }; });
+      });
+      // Each doc sits above the services it describes; nudge apart docs that would overlap.
+      const here = docs.filter((d) => !placedDocs.has(d.id)).map((d) => {
+        const cols = (d.services ?? []).map((name) => row.findIndex((sv) => sv.label === name)).filter((c) => c >= 0);
+        return { d, x: cols.length ? (cols.reduce((a, b) => a + b, 0) / cols.length) * COL : -1 };
+      }).filter((p) => p.x >= 0).sort((a, b) => a.x - b.x);
+      here.forEach((p, i) => {
+        if (i > 0 && p.x - here[i - 1].x < 230) p.x = here[i - 1].x + 230;
+        layoutPos[p.d.id] = { x: p.x, y: top + 20 };
+        placedDocs.add(p.d.id);
+      });
+      top += 240 + Math.max(1, ...row.map((sv) => routesOf(sv.label).length)) * 64 + 60;
     });
-    const width = Math.max(1, services.length - 1) * COL;
-    // Each doc sits above the services it describes; nudge apart docs that would overlap.
-    const colOf = (name: string) => services.findIndex((sv) => sv.label === name);
-    const placed = docs.map((d, i) => {
-      const cols = (d.services ?? []).map(colOf).filter((c) => c >= 0);
-      return { d, x: cols.length ? (cols.reduce((a, b) => a + b, 0) / cols.length) * COL : (i * width) / Math.max(1, docs.length - 1) };
-    }).sort((a, b) => a.x - b.x);
-    placed.forEach((p, i) => { if (i > 0 && p.x - placed[i - 1].x < 230) p.x = placed[i - 1].x + 230; layoutPos[p.d.id] = { x: p.x, y: 20 }; });
+    docs.filter((d) => !placedDocs.has(d.id)).forEach((d, i) => { layoutPos[d.id] = { x: i * 230, y: -90 }; });
+    // Other people's services are stacked in their own column, so a call to one never runs through another.
+    let y = 100;
+    const aside = per * COL + 160;
+    nodes.filter((n) => n.type === 'service' && n.outside).forEach((sv) => {
+      layoutPos[sv.id] = { x: aside, y };
+      y += 90;
+    });
     const cy = cytoscape({
       container: box.current,
       elements: [
-        ...nodes.map((n) => ({ data: { id: n.id, label: n.label, type: n.type, drift: hasDrift(n.drift_ids) ? 'yes' : 'no' } })),
+        ...nodes.map((n) => ({ data: { id: n.id, label: n.label, type: n.type, drift: hasDrift(n.drift_ids) ? 'yes' : 'no', outside: n.outside ? 'yes' : 'no' } })),
         ...graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target) && (e.kind !== 'drift' || activeIds.has(e.drift_id!)))
           .map((e) => ({ data: { id: e.id, source: e.source, target: e.target, kind: e.kind, sev: e.severity ?? '' } })),
       ],
@@ -55,6 +73,7 @@ export function SystemMap({ graph, drifts, focus, onOpenDrift }: { graph: Graph;
         { selector: 'node[type = "route"]', style: { 'font-family': '"IBM Plex Mono", ui-monospace, monospace', 'font-size': 11, 'font-weight': 500, 'text-max-width': '210px', height: 28 } as any },
         { selector: 'node[type = "doc"]', style: { 'text-max-width': '170px' } as any },
         { selector: 'node[drift = "yes"]', style: { 'border-color': C.drift, 'border-width': 3 } },
+        { selector: 'node[outside = "yes"]', style: { 'border-style': 'dashed', opacity: 0.55 } },
         { selector: 'node.expanded', style: { 'border-color': C.ink, 'border-width': 3 } },
         { selector: '.dim', style: { opacity: 0.25 } },
         { selector: 'edge', style: { width: 1.3, 'line-color': C.line, 'target-arrow-color': C.line, 'target-arrow-shape': 'triangle', 'arrow-scale': 0.8, 'curve-style': 'bezier' } },
@@ -71,6 +90,8 @@ export function SystemMap({ graph, drifts, focus, onOpenDrift }: { graph: Graph;
     // (A grid pass first: a preset layout alone leaves edges unrendered in Cytoscape 3.30.)
     cy.layout({ name: 'grid' }).run();
     cy.layout({ name: 'preset', positions: (n: any) => layoutPos[n.id()] ?? { x: 0, y: 0 }, fit: true, padding: 50 } as any).run();
+    // A developer's map has few nodes; don't blow them up to fill the screen.
+    if (cy.zoom() > 1.15) { cy.zoom(1.15); cy.center(); }
     const update = () => {
       const id = cy.scratch('_x') as string | null;
       const n = id ? cy.$id(id) : null;
@@ -146,6 +167,7 @@ export function SystemMap({ graph, drifts, focus, onOpenDrift }: { graph: Graph;
         <span className="flex items-center gap-1.5"><span className="w-5 border-t-2 border-dashed border-drift" />Drift</span>
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-5 bg-accent" />Calls</span>
         <span className="flex items-center gap-1.5"><span className="w-5 border-t-2 border-dotted border-accent" />Event</span>
+        {graph.nodes.some((n) => n.outside) && <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm border border-dashed border-accent opacity-60" />Not yours</span>}
       </div>
     </div>
   );

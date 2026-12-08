@@ -55,7 +55,7 @@ def test_demo_repo_is_seeded_and_scans(tmp_path):
     reg, _ = make_registry(tmp_path)
     repos = reg.list()
     assert [r.id for r in repos] == ["acme-shop"] and repos[0].demo
-    assert len(reg.workflow("acme-shop").scan().findings) == 12
+    assert len(reg.workflow("acme-shop").scan().findings) == 23
 
 
 def test_discovery_finds_services_without_config(tmp_path):
@@ -87,7 +87,7 @@ def test_results_survive_restart(tmp_path):
     wf.decide(first.id, "dismiss", "intentional")
     again = Registry(Settings(codebase=code, data_dir=tmp_path / "data", cache_llm=False))
     info = again.get("acme-shop")
-    assert info.last_scanned and info.open_drifts == 11
+    assert info.last_scanned and info.open_drifts == 22
     assert again.workflow("acme-shop").get(first.id).state == "dismissed"
 
 

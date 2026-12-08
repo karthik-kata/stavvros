@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..clients.orders_client import OrdersClient
@@ -22,6 +22,8 @@ class RefundAsk(BaseModel):
 @router.post("/orders/{order_id}/pay", status_code=201)
 async def pay(order_id: str, body: PayRequest):
     order = await orders.get(order_id)
+    if order.get("payment_status") == "PAID":
+        raise HTTPException(status_code=409, detail="Order is already paid")
     return await payments.charge(order_id, order["total_cents"], body.payment_method_id)
 
 

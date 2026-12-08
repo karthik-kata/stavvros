@@ -1,6 +1,6 @@
 # Detection pipeline
 
-All in `drift-service/stavvros_drift/detect/engine.py` (`Detector`), using the extractors in `extract/`.
+In `drift-service/stavvros_drift/detect/` (`engine.py` has `Detector`; `integration.py` has the service-to-service and event rules), using the extractors in `extract/`.
 
 ## 1. Code facts (Python AST)
 
@@ -9,14 +9,14 @@ All in `drift-service/stavvros_drift/detect/engine.py` (`Detector`), using the e
 | Fact kind | Source pattern | Key `data` fields |
 | --- | --- | --- |
 | `constant` | `NAME = <literal>` at module level | `value`, `comment` (trailing `#` comment) |
-| `route` | `@router.get/post/...("/path", status_code=, response_model=)` where `router = APIRouter(prefix=...)` or `FastAPI()` | `method`, `path` (prefix + path), `path_norm`, `status_code` (default 200), `response_model`, `handler`, `params`, `dependencies`, `docstring`, `constants_used` |
+| `route` | `@router.get/post/...("/path", status_code=, response_model=, deprecated=)` where `router = APIRouter(prefix=...)` or `FastAPI()` | `method`, `path` (prefix + path), `path_norm`, `status_code` (default 200), `response_model`, `handler`, `params`, `dependencies`, `docstring`, `constants_used`, `deprecated` |
 | route `params` | handler arguments; `Header(...)`, `Query(DEFAULT, le=X)`, etc. | `source`, `required`, `default`, `alias`, `le`/`ge`/…, `le_const`, `default_const` (constant names are resolved to values) |
 | `guard` | `if <cond>: raise HTTPException(status_code=, detail=)` inside a route handler | `condition`, `status`, `detail`, `route`, `constants_used` |
-| `model` | `class X(BaseModel)` | `fields: [{name, type, required}]` |
+| `model` | `class X(BaseModel)` | `fields: [{name, type, required, alias}]`, `custom` (extra bases or model config) |
 | `enum` | class with an `*Enum` base | `members` |
-| `publish` | `publish("topic", ...)` | `topic`, `function` |
-| `subscribe` | `@subscribe("topic")` | `topic`, `handler` |
-| `http_call` | `<client>.get/post/...("/path")` or `(f"{X_URL}/path")`, with base URL from `httpx.AsyncClient(base_url=X_URL)` or the f-string prefix | `method`, `path`, `path_norm`, `target_service` (host of the URL), `base_url`, `function` |
+| `publish` | `publish("topic", {...})` | `topic`, `function`, `keys` (payload keys, or null if built at runtime) |
+| `subscribe` | `@subscribe("topic")` | `topic`, `handler`, `reads` (keys taken from the event) |
+| `http_call` | `<client>.get/post/...("/path")` or `(f"{X_URL}/path")`, with base URL from `httpx.AsyncClient(base_url=X_URL)` or the f-string prefix. `X_URL` may be a literal, `os.getenv("X_URL", "http://x")`, or `os.environ["X_URL"]` (the name then gives the service) | `method`, `path`, `path_norm`, `target_service` (host of the URL), `base_url`, `function`, `sends` (body, header, query names), `reads` (response keys used) |
 
 Every fact also has `tokens`: lower-case words from its names, paths, comments and docstrings (with a crude singular form added), used for retrieval. `normalize_path()` turns `{order_id}` into `{}` so paths compare by shape.
 
@@ -70,11 +70,25 @@ The model returns `verdict` (`match` / `drift` / `no_evidence`), `evidence_fact_
 
 `INTEGRATION-CALL`: each `http_call` whose `target_service` is a known service must match a route there. If not → `broken_call`, severity `critical`, with the closest route as `related` and a drafted code fix that replaces the path literal in the caller.
 
+A call that does reach a route is then compared with it (`integration.py`):
+
+| Rule | Check | Finding kind | Severity |
+| --- | --- | --- | --- |
+| `INTEGRATION-REQUEST` | Body keys against the route's body model; required headers and query parameters are sent | `request_mismatch` | `critical` if something required is missing, `low` if only unknown fields are sent |
+| `INTEGRATION-RESPONSE` | Keys read from the JSON answer (`["k"]`, `.get("k")`) exist in `response_model`. Follows one wrapper: a client method that returns `resp.json()` | `response_mismatch` | high |
+| `INTEGRATION-DEPRECATED` | The route is not declared `deprecated=True` | `deprecated_call` | medium |
+| `EVENTS-PAYLOAD` | Keys a listener reads are in some publisher's payload | `event_payload_mismatch` | `high` for `["k"]`, `medium` for `.get` only |
+| `EVENTS-NO-PUBLISHER` | A topic named after a scanned service has a publisher | `event_no_publisher` | medium |
+
+**These rules stay quiet when they cannot tell**: a payload or header dict built at runtime, `**kwargs`, `data=`/`files=`, a client with default headers, a model with extra bases or `model_config`, a route with `Body(...)` parameters or several body models, publishers with a non-literal payload, or any publish to a topic named at runtime (which silences `EVENTS-NO-PUBLISHER`). These findings have no drafted fix; choosing the code action opens an issue.
+
 ## 7. Undocumented routes (AST + LLM: `triage_undocumented`)
 
 `COVERAGE-ROUTE`: routes not matched by any doc endpoint (and not in `ignore_routes`). The model rates severity using the prose of the service's docs as policy context. The drafted fix appends a table row to the service's own doc (an `api` doc whose `services` is exactly that service, else any doc that is), or creates `docs/api/<service>-api.md` (`creates_file: true`).
 
 ## 8. Summaries and fixes (LLM: `summarize_finding`, `rewrite_doc_line`)
+
+A backend may list tasks in `local_tasks` to leave them to the built-in templates (Gemini does this for summaries). A model's `drift` verdict that names no code fact is treated as unchecked.
 
 `_summarize()` sends a compact description (kind, subject, both values, extra context) and receives a `title` (≤ 60 chars, "Subject: doc → code") and an `impact` sentence. Subjects for rule findings come from the constant name (`REFUND_WINDOW_DAYS` → "Refund window").
 
@@ -88,10 +102,21 @@ Fixes are drafted per action and stored on the finding as `fixes[action_id]`:
 | `event_not_*`, `endpoint_missing` | delete the row | none → issue |
 | `undocumented_route` | add a row / create a doc | — |
 | `broken_call` | — | replace the path literal in the caller |
+| other service-to-service and event findings | — | none → issue |
+
+## Danger ranking (`risk/`)
+
+After summaries, a `RiskScorer` attaches `finding.risk`. The default `RuleRiskScorer` is deterministic and adds points from the smallest unit outwards: value (how far apart), function (enforced on requests), contract (kind of break, callers, contradicts a policy or PRD), service (access control, money, personal data), dependents. Findings sort by severity, then score. `apply_risk` only honours `escalate_to` when it raises severity, so a scorer cannot hide or downgrade. Not part of the fingerprint. The weights are hand-set and untested against real outcomes.
+
+A fast model can be added as another scorer (`STAVVROS_RISK=module:Class`) once `GET …/labels` holds enough decisions and reports to test it.
+
+## Router prefixes
+
+`RouterMap` (`extract/python_ast.py`) follows `include_router(..., prefix=)` across a service's modules. A prefix that isn't a literal or module constant is ignored with a scan warning.
 
 ## Fingerprints
 
-`_fp(kind, doc path, key...)` hashes to 12 hex chars. Keys: method + normalized path for endpoints; constant name for rule findings; enum name; topic; service + route for undocumented; caller file + function + path for broken calls. These must stay stable across scans for decisions to persist.
+`_fp(kind, doc path, key...)` hashes to 12 hex chars. Keys: method + normalized path for endpoints; constant name for rule findings; enum name; topic; service + route for undocumented; caller file + function + path for broken calls (plus method or reading function for the other call rules); listener file + handler + topic for event rules. These must stay stable across scans for decisions to persist.
 
 ## Adding a rule
 

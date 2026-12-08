@@ -27,7 +27,7 @@
                  └──────────────────────────────────────────┬───────────────────────────────────────┘
                                                             │ /api (Vite proxy)
                                                   drift-ui (React, :5175)
-                                    Drift inbox · System map · Assistant preview
+                                    Drift inbox · Overview · System map
 ```
 
 ## Module map (`drift-service/stavvros_drift/`)
@@ -41,10 +41,12 @@
 | `llm/prompts.py` | One builder per LLM task: system text, user text, JSON schema, structured inputs |
 | `llm/reasoner.py` | `Reasoner`: runs a prompt, parses and validates JSON against the schema, retries once, caches, counts calls |
 | `llm/mock.py` | `MockLLM`: deterministic answers from `prompt.inputs`. Default backend |
+| `llm/gemini.py` | `GeminiLLM`: Google's API over the standard library; used when `drift-service/.env` has a key |
+| `detect/integration.py`, `extract/payloads.py` | Service-to-service and event rules, and the reading of what calls and events carry |
 | `units.py` | Unit table and conversions shared by the engine and the mock (days, minutes, cents, per-minute, counts) |
 | `detect/engine.py` | `Detector.scan()`: the 8-step pipeline, all rules, severity, drafted fixes, summaries |
 | `workflow.py` | `Workflow`: merges scans with saved decisions, the decision state machine, applying changes, reset |
-| `views.py` | Read models: `graph()` for the system map, `assistant_context()` for the assistant preview / future MCP tool |
+| `views.py` | Read models: `graph()` for the system map, `assistant_context()` for the future MCP tool (no UI) |
 | `models.py` | Pydantic models shared by everything above and returned by the API |
 | `api.py` | `create_app(container)` FastAPI factory |
 

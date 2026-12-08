@@ -3,7 +3,7 @@ title: Self-service refunds
 kind: prd
 owner: David
 owner_role: Product manager
-team: Checkout
+team: Storefront
 services: [payments, checkout, notifications]
 ---
 

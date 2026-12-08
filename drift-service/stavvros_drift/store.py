@@ -21,6 +21,8 @@ class StateStore(Protocol):
     def save(self, records: dict[str, DriftRecord]) -> None: ...
     def save_report(self, report: ScanReport) -> None: ...
     def load_report(self) -> Optional[ScanReport]: ...
+    def add_entry(self, entry: dict) -> None: ...
+    def entries(self) -> list[dict]: ...
 
 
 class JsonStore:
@@ -42,6 +44,14 @@ class JsonStore:
     def load_report(self) -> Optional[ScanReport]:
         return None
 
+    def add_entry(self, entry: dict) -> None:
+        with self.path.with_name("feedback.jsonl").open("a") as f:
+            f.write(json.dumps(entry) + "\n")
+
+    def entries(self) -> list[dict]:
+        p = self.path.with_name("feedback.jsonl")
+        return [json.loads(x) for x in p.read_text().splitlines() if x] if p.exists() else []
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS repos (
@@ -54,6 +64,9 @@ CREATE TABLE IF NOT EXISTS records (
 );
 CREATE TABLE IF NOT EXISTS reports (
   repo_id TEXT PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE, scanned_at TEXT NOT NULL, json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE, json TEXT NOT NULL
 );
 """
 
@@ -117,3 +130,12 @@ class SqliteStore:
         with closing(self.db.conn()) as c:
             row = c.execute("SELECT json FROM reports WHERE repo_id = ?", (self.rid,)).fetchone()
         return ScanReport.model_validate_json(row["json"]) if row else None
+
+    def add_entry(self, entry: dict) -> None:
+        with self.db.lock, closing(self.db.conn()) as c, c:
+            c.execute("INSERT INTO feedback (repo_id, json) VALUES (?,?)", (self.rid, json.dumps(entry)))
+
+    def entries(self) -> list[dict]:
+        with closing(self.db.conn()) as c:
+            rows = c.execute("SELECT json FROM feedback WHERE repo_id = ? ORDER BY id", (self.rid,)).fetchall()
+        return [json.loads(r["json"]) for r in rows]

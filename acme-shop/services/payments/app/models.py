@@ -36,6 +36,7 @@ class ChargeRequest(BaseModel):
     order_id: str
     amount_cents: int = Field(gt=0)
     payment_method_id: str
+    currency: str
 
 
 class Charge(BaseModel):

@@ -14,8 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .container import Container, Settings, load_backend, make_workflow
+from .container import Container, Settings, load, load_backend, make_workflow
 from .discover import load_config
+from .identity import IdentityProvider
 from .llm.base import LLMBackend
 from .models import RepoInfo
 from .store import Db, JsonStore, SqliteStore
@@ -37,8 +38,10 @@ def _now() -> str:
 
 
 class Registry:
-    def __init__(self, settings: Optional[Settings] = None, llm: Optional[LLMBackend] = None) -> None:
+    def __init__(self, settings: Optional[Settings] = None, llm: Optional[LLMBackend] = None,
+                 identity: Optional[IdentityProvider] = None) -> None:
         self.settings = settings or Settings()
+        self.identity = identity or load(self.settings.identity, IdentityProvider)
         self.data_dir = self.settings.data_dir
         self.llm = llm or load_backend(self.settings.llm)
         self.db = Db(self.data_dir / "stavvros.db")
@@ -53,6 +56,7 @@ class Registry:
         """Wrap an already-built container as the only repository, with its own in-memory bookkeeping."""
         r = cls.__new__(cls)
         r.settings, r.data_dir, r.llm = container.settings, container.settings.data_dir, container.llm
+        r.identity = container.identity
         r.db = Db(r.data_dir / "stavvros.db")
         r._wf, r._lock = {}, threading.RLock()
         info = RepoInfo(id="default", name=container.workflow.cfg.get("name", "default"), source="path",
@@ -166,7 +170,15 @@ class Registry:
             shutil.rmtree(self.repo_dir(rid), ignore_errors=True)  # only our own copy; a path repo's files are never touched
 
     def refresh_source(self, rid: str) -> None:
-        """Before a scan: bring a git clone up to date. A folder on disk is already current."""
+        """Before a scan: bring a git clone up to date. A folder on disk is already current.
+        A failed pull does not stop the scan, but the report says the results may be stale."""
         row = self.db.repo(rid)
-        if row and row["source"] == "git":
-            subprocess.run(["git", "-C", row["root"], "pull", "--ff-only", "--depth", "1"], capture_output=True, text=True, timeout=300)
+        if not row or row["source"] != "git":
+            return
+        wf = self.workflow(rid)
+        try:
+            proc = subprocess.run(["git", "-C", row["root"], "pull", "--ff-only"], capture_output=True, text=True, timeout=300)
+            error = (proc.stderr.strip().splitlines() or ["unknown error"])[-1] if proc.returncode != 0 else ""
+        except (OSError, subprocess.TimeoutExpired) as e:
+            error = str(e)
+        wf.notices = [f"Could not update the clone, so results may be stale: {error}"] if error else []

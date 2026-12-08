@@ -7,7 +7,8 @@ Pipeline for one scan:
   4. Contract rules compare doc tables with routes and models   deterministic
   5. For each prose claim, retrieve related code facts and
      ask the LLM to judge it                                    llm: judge_claim
-  6. Cross-service checks: callers vs routes, events            deterministic
+  6. Cross-service checks (detect/integration.py): calls vs routes,
+     requests, responses, deprecations, event payloads          deterministic
   7. Undocumented routes, rated by the LLM against policy text  llm: triage_undocumented
   8. Title, impact and drafted fixes for each finding           llm: summarize_finding, rewrite_doc_line
 """
@@ -23,12 +24,15 @@ from typing import Any, Optional
 
 from ..extract.docs import Doc, parse_docs
 from ..extract.python_ast import CodeIndex, build_code_index, normalize_path, tokenize
+from ..llm.base import LLMError, LLMUnavailable
 from ..llm.reasoner import Reasoner
+from ..risk import RiskScorer, RuleRiskScorer, apply_risk
 from ..models import (
     Action, CodeFact, Detection, DocClaim, Excerpt, Finding, Hunk, Person, ProposedChange,
     ScanReport, SideRef, VerifiedClaim,
 )
 from ..units import UNITS, convert, unit_of_constant
+from .integration import IntegrationRules
 
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
@@ -42,6 +46,7 @@ class ScanResult:
     code: CodeIndex
     docs: list[Doc]
     claims: list[DocClaim] = field(default_factory=list)
+    incomplete_docs: set[str] = field(default_factory=set)       # not fully checked this time
 
 
 def _fp(*parts: object) -> str:
@@ -73,9 +78,12 @@ def _humanize_const(name: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-class Detector:
-    def __init__(self, reasoner: Reasoner) -> None:
+class Detector(IntegrationRules):
+    _id = staticmethod(_fp)
+
+    def __init__(self, reasoner: Reasoner, risk: Optional[RiskScorer] = None) -> None:
         self.r = reasoner
+        self.risk = risk or RuleRiskScorer()
 
     # ======================================================================
     def scan(self, root: Path, cfg: dict[str, Any]) -> ScanResult:
@@ -84,7 +92,16 @@ class Detector:
         self.root, self.cfg = root, cfg
         self.services: dict[str, dict] = cfg["services"]
         code = build_code_index(root, self.services)
-        docs = parse_docs(root, cfg.get("docs_dir", "docs"))
+        unread: list[str] = []
+        docs = parse_docs(root, cfg.get("docs_dir", "docs"), unread)
+        self.warnings = code.warnings + [f"Skipped {p}: could not be read as a doc" for p in unread]
+        self.unavailable: dict[str, int] = {}
+        # An empty result must not read as a clean bill of health.
+        if not code.files:
+            self.warnings.append("No Python files were found, so no code was checked. Stavvros reads Python (FastAPI) services only.")
+        if not docs and not unread:
+            self.warnings.append(f"No markdown docs were found in {cfg.get('docs_dir', 'docs')}/, so there was nothing to check the code against.")
+        self.incomplete_docs: set[str] = set(unread)
         self.code, self.docs = code, docs
         self.doc_by_path = {d.info.path: d for d in docs}
 
@@ -92,7 +109,12 @@ class Detector:
         llm_claims: list[DocClaim] = []
         for d in docs:
             for block in d.prose:
-                for c in self.r.extract_claims(d.info.title, block.section, block.lines):
+                try:
+                    extracted = self.r.extract_claims(d.info.title, block.section, block.lines)
+                except LLMError as e:
+                    self._skip(f"Did not check “{block.section or d.info.title}” in {d.info.path}", e, d.info.path)
+                    continue
+                for c in extracted:
                     llm_claims.append(DocClaim(
                         id=_fp(d.info.path, "rule", c["line"], c["quote"]), kind="rule", doc_path=d.info.path,
                         line=c["line"], section=block.section, text=c["quote"], data=c, source="llm",
@@ -115,18 +137,27 @@ class Detector:
                 findings += self._check_event(d, c, verified)
 
         for c in llm_claims:
-            f = self._check_rule(self.doc_by_path[c.doc_path], c, verified, unverified)
+            try:
+                f = self._check_rule(self.doc_by_path[c.doc_path], c, verified, unverified)
+            except LLMError as e:
+                self._skip(f"Could not judge line {c.line} of {c.doc_path}", e, c.doc_path)
+                unverified.append(c)
+                continue
             if f:
                 findings.append(f)
 
         findings += self._check_calls()
+        findings += self._check_events()
         findings += self._check_undocumented(documented_routes)
 
         # Summaries
         for f in findings:
             self._summarize(f)
-        findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.category, f.title))
+            apply_risk(self.risk, f, code, docs)
+        findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], -f.risk.score, f.category, f.title))
         self.r.save()
+        self.warnings[:0] = [f"AI model unavailable, so {n} step{'s were' if n != 1 else ' was'} skipped. {why}"
+                             for why, n in self.unavailable.items()]
 
         facts_by_kind: dict[str, int] = {}
         for fct in code.facts:
@@ -146,8 +177,17 @@ class Detector:
             llm_calls=dict(self.r.calls) | ({"cache hits": self.r.cache_hits} if self.r.cache_hits else {}),
             findings=sev,
             verified_claims=len(verified),
+            warnings=self.warnings,
         )
-        return ScanResult(findings, verified, unverified, report, code, docs, all_claims)
+        return ScanResult(findings, verified, unverified, report, code, docs, all_claims, self.incomplete_docs)
+
+    def _skip(self, what: str, error: Exception, doc_path: str = "") -> None:
+        if isinstance(error, LLMUnavailable):       # one warning with a count, not one per step
+            self.unavailable[str(error)] = self.unavailable.get(str(error), 0) + 1
+        else:
+            self.warnings.append(f"{what}: {error}")
+        if doc_path:
+            self.incomplete_docs.add(doc_path)
 
     # ======================================================================
     # Helpers
@@ -193,7 +233,8 @@ class Detector:
         if kind == "undocumented_route":
             return [Action(id="update_doc", label="Document this route", primary=True),
                     Action(id="dismiss", label="Internal route: dismiss")]
-        if kind == "broken_call":
+        if kind in ("broken_call", "request_mismatch", "response_mismatch", "deprecated_call",
+                    "event_payload_mismatch", "event_no_publisher"):
             return [Action(id="update_code", label=code_fix_label or "Fix the caller", primary=True),
                     Action(id="dismiss", label="Not drift: dismiss")]
         return [Action(id="update_doc", label="Code is right: update the doc", primary=True),
@@ -402,6 +443,9 @@ class Detector:
             unverified.append(c)
             return None
         ev = next((x for x in cands if x["id"] == j.get("evidence_fact_id")), None)
+        if j["verdict"] == "drift" and not ev and vtype != "absence":
+            unverified.append(c)        # a disagreement with no fact behind it is not reported
+            return None
         if j["verdict"] == "match":
             verified.append(VerifiedClaim(claim=c, doc_title=d.info.title, engine="ast+llm",
                                           evidence=f"{j['code_value']} ({Path(ev['file']).name}:{ev['line']})" if ev else j["code_value"]))
@@ -422,8 +466,15 @@ class Detector:
 
         # Drafted fixes
         line = d.lines[c.line - 1]
-        new_line = self.r.rewrite_line(line, j["doc_value"], j["code_value"], claim)
-        doc_fix = ProposedChange(target="doc", path=d.info.path, hunks=[Hunk(line=c.line, remove=[line], add=[new_line])], reviewer=self._doc_owner(d))
+        try:
+            new_line = self.r.rewrite_line(line, j["doc_value"], j["code_value"], claim).rstrip("\n")
+            if new_line == line or "\n" in new_line:      # nothing changed, or more than the one line asked for
+                doc_fix = None
+            else:
+                doc_fix = ProposedChange(target="doc", path=d.info.path, hunks=[Hunk(line=c.line, remove=[line], add=[new_line])], reviewer=self._doc_owner(d))
+        except LLMError as e:
+            self._skip(f"No drafted doc fix for line {c.line} of {c.doc_path}", e)
+            doc_fix = None
         code_fix = self._constant_fix(const_fact, claim["value"]) if const_fact else None
 
         v = claim["value"]
@@ -436,7 +487,7 @@ class Detector:
             callers=[f"enforced in {g.data['route']} ({Path(g.file).name}:{g.line})" for g in enforced],
             detection=Detection(engine="ast+llm", rule="LLM-JUDGE", confidence=round(float(j["confidence"]), 2), reasoning=j["reasoning"],
                                 fact_ids=list(dict.fromkeys(x for x in [ev["id"] if ev else None, const_fact.id if const_fact else None] if x)),
-                                claim_id=c.id, llm_tasks=["extract_claims", "judge_claim", "rewrite_doc_line", "summarize_finding"]),
+                                claim_id=c.id, llm_tasks=["extract_claims", "judge_claim", "rewrite_doc_line"]),
             actions=self._actions("rule_mismatch"), fixes={"update_doc": doc_fix, "update_code": code_fix},
         )
         f.__dict__["_ctx"] = {"subject": _humanize_const(const_name) if const_name else c.data["subject"], "bound": v.get("bound"),
@@ -473,7 +524,9 @@ class Detector:
             target = call.data["target_service"]
             if target not in self.services:
                 continue
-            if self._route([target], call.data["method"], call.data["path_norm"]):
+            route = self._route([target], call.data["method"], call.data["path_norm"])
+            if route:
+                out += self._check_contract(call, route)
                 continue
             same = [r for r in self.code.of("route", target) if r.data["method"] == call.data["method"]]
             best = max(same, key=lambda r: _path_similarity(call.data["path_norm"], r.data["path_norm"]), default=None)
@@ -513,7 +566,11 @@ class Detector:
                 continue
             docs = [d for d in self.docs if r.service in d.info.services]
             policy = [t for d in docs for b in d.prose for _, t in b.lines]
-            tri = self.r.triage_undocumented({k: r.data.get(k) for k in ("method", "path", "handler", "docstring", "dependencies")} | {"service": r.service}, policy)
+            try:
+                tri = self.r.triage_undocumented({k: r.data.get(k) for k in ("method", "path", "handler", "docstring", "dependencies")} | {"service": r.service}, policy)
+            except LLMError as e:
+                self._skip(f"Could not rate undocumented route {r.name}", e)
+                tri = {"severity": "medium", "reason": "Not rated: the model did not answer."}
             own = [d for d in docs if d.endpoint_tables and d.info.services == [r.service]]
             target = next((d for d in own if d.info.kind == "api"), None) or next(iter(own), None)
             if target:
@@ -534,7 +591,7 @@ class Detector:
                 severity=tri["severity"], title="", impact="", doc_value="not in any doc", code_value=r.name, service=r.service,
                 code=self._code_side(r), doc=self._doc_side(target, target.endpoint_tables[-1][1], 2, 0) if target else None,
                 detection=Detection(engine="ast+llm", rule="COVERAGE-ROUTE", confidence=0.9, fact_ids=[r.id], reasoning=tri["reason"],
-                                    llm_tasks=["triage_undocumented", "summarize_finding"]),
+                                    llm_tasks=["triage_undocumented"]),
                 actions=self._actions("undocumented_route"), fixes={"update_doc": fix},
             )
             f.__dict__["_ctx"] = {"reason": tri["reason"], "subject": "Undocumented route"}
@@ -558,5 +615,11 @@ class Detector:
                    "added": f.code_value if f.kind == "enum_changed" else None,
                    "detail": (f.doc.excerpt.lines[f.doc.excerpt.highlight[0] - f.doc.excerpt.start_line].split("|")[2].strip()
                               if f.kind == "event_not_consumed" and f.doc else None)} | ctx
-        s = self.r.summarize(payload)
+        try:
+            s = self.r.summarize(payload)
+        except LLMError as e:
+            self._skip(f"No written summary for {f.service} {f.kind}", e)
+            s = {"title": f"{subject}: {f.doc_value} vs {f.code_value}", "impact": "Docs and code disagree. See the evidence."}
         f.title, f.impact = s["title"], s["impact"]
+        if self.r.uses_model("summarize_finding"):
+            f.detection.llm_tasks.append("summarize_finding")

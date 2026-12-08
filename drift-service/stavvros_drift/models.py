@@ -71,6 +71,11 @@ FindingKind = Literal[
     "rule_mismatch",
     "undocumented_route",
     "broken_call",
+    "request_mismatch",
+    "response_mismatch",
+    "deprecated_call",
+    "event_payload_mismatch",
+    "event_no_publisher",
 ]
 
 
@@ -82,6 +87,7 @@ class Excerpt(BaseModel):
 
 
 class Person(BaseModel):
+    id: str = ""        # stable id of the person who acted; empty for owners read from config
     name: str
     role: str = ""
     team: str = ""
@@ -130,6 +136,23 @@ class Action(BaseModel):
     primary: bool = False
 
 
+class RiskSignal(BaseModel):
+    level: Literal["value", "function", "contract", "service", "dependents"]
+    points: int
+    reason: str
+
+
+class Risk(BaseModel):
+    """How dangerous a drift looks. Used to rank; never to hide."""
+
+    score: int                      # 0-100
+    tier: Literal["high", "elevated", "low"]
+    reasons: list[str] = Field(default_factory=list)    # strongest first
+    signals: list[RiskSignal] = Field(default_factory=list)
+    scorer: str = "rules"
+    escalate_to: Optional[Severity] = None
+
+
 class Finding(BaseModel):
     id: str                      # stable fingerprint, survives rescans
     kind: FindingKind
@@ -147,6 +170,7 @@ class Finding(BaseModel):
     detection: Detection
     actions: list[Action]
     fixes: dict[str, Optional[ProposedChange]] = Field(default_factory=dict)  # by action id
+    risk: Optional[Risk] = None
 
 
 class VerifiedClaim(BaseModel):
@@ -160,7 +184,8 @@ class VerifiedClaim(BaseModel):
 # Workflow
 # --------------------------------------------------------------------------- #
 
-DriftState = Literal["open", "change_drafted", "in_review", "issue_open", "resolved", "dismissed"]
+DriftState = Literal["open", "change_drafted", "in_review", "issue_open", "disputed", "resolved", "dismissed", "invalid"]
+FlagReason = Literal["misread_doc", "misread_code", "no_conflict", "wrong_severity", "other"]
 
 
 class TimelineEvent(BaseModel):
@@ -168,6 +193,57 @@ class TimelineEvent(BaseModel):
     label: str
     detail: str = ""
     pending: bool = False
+    actor_id: str = ""
+
+
+class Dispute(BaseModel):
+    """Someone says Stavvros got this one wrong."""
+
+    reason: FlagReason
+    comment: str = ""
+    by: Person
+    at: str
+    prior_state: DriftState = "open"
+
+
+class Assignment(BaseModel):
+    """A lead asked someone to deal with this drift."""
+
+    to: Person
+    by: Person
+    note: str = ""
+    at: str
+
+
+class Message(BaseModel):
+    """Something in one person's inbox. Lives on the record, so a demo reset clears it."""
+
+    id: str
+    to: str                      # person_id
+    by: Person
+    kind: Literal["assigned", "review_requested", "approved", "returned"]
+    note: str = ""
+    at: str
+    read: bool = False
+
+
+class InboxItem(Message):
+    drift_id: str
+    title: str
+    severity: Severity
+    state: DriftState
+
+
+class ViewerInfo(BaseModel):
+    """A drift as it concerns the person asking. Computed per request, never stored."""
+
+    relevant: bool
+    involved: bool
+    reason: str
+    next_step: str
+    allowed: list[str]
+    assignees: list[Person] = Field(default_factory=list)   # who this person may delegate it to
+    assigned_to_me: bool = False
 
 
 class Issue(BaseModel):
@@ -188,6 +264,25 @@ class DriftRecord(BaseModel):
     change: Optional[ProposedChange] = None
     issue: Optional[Issue] = None
     timeline: list[TimelineEvent] = Field(default_factory=list)
+    dispute: Optional[Dispute] = None
+    assignment: Optional[Assignment] = None
+    messages: list[Message] = Field(default_factory=list)
+    viewer: Optional[ViewerInfo] = None
+
+
+class SourceView(BaseModel):
+    side: Literal["doc", "code", "related"]
+    kind: Literal["doc", "code"]
+    path: str
+    label: str
+    line: int
+    start: int
+    end: int
+    lines: list[str]
+    hash: str
+    editable: bool
+    editor_url: str
+    web_url: Optional[str] = None
 
 
 class DriftListItem(BaseModel):
@@ -204,6 +299,10 @@ class DriftListItem(BaseModel):
     code_value: str
     engine: Literal["ast", "ast+llm"]
     first_seen: str
+    team: str = ""
+    risk: Optional[Risk] = None
+    assigned_to: str = ""       # name of the person it was delegated to
+    viewer: Optional[ViewerInfo] = None
 
 
 class ScanReport(BaseModel):
@@ -218,6 +317,7 @@ class ScanReport(BaseModel):
     llm_calls: dict[str, int]
     findings: dict[str, int]
     verified_claims: int
+    warnings: list[str] = Field(default_factory=list)   # anything skipped or possibly stale
 
 
 class RepoInfo(BaseModel):

@@ -2,8 +2,8 @@
 title: Payments API reference
 kind: api
 owner: Priya
-owner_role: Staff engineer
-team: Payments Platform
+owner_role: Tech lead
+team: Payments
 services: [payments]
 ---
 

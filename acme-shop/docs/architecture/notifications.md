@@ -3,7 +3,7 @@ title: Customer notifications
 kind: architecture
 owner: Lena
 owner_role: Tech lead
-team: Growth
+team: Platform
 services: [notifications]
 ---
 

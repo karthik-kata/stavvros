@@ -30,6 +30,7 @@
 }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 ::-webkit-scrollbar-thumb { background: rgb(var(--line)); border-radius: 4px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

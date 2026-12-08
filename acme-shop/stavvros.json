@@ -2,11 +2,30 @@
   "name": "acme-shop",
   "docs_dir": "docs",
   "services": {
-    "payments": { "path": "services/payments", "team": "Payments Platform", "owner": "Priya", "owner_role": "Staff engineer" },
-    "orders": { "path": "services/orders", "team": "Orders", "owner": "Marcus", "owner_role": "Engineering manager" },
-    "checkout": { "path": "services/checkout", "team": "Checkout", "owner": "Alex", "owner_role": "Tech lead" },
-    "notifications": { "path": "services/notifications", "team": "Growth", "owner": "Lena", "owner_role": "Tech lead" },
-    "auth": { "path": "services/auth", "team": "Identity", "owner": "Sam", "owner_role": "Security lead" }
+    "checkout": { "path": "services/checkout", "team": "Storefront", "owner": "Alex", "owner_role": "Tech lead" },
+    "cart": { "path": "services/cart", "team": "Storefront", "owner": "Alex", "owner_role": "Tech lead" },
+    "payments": { "path": "services/payments", "team": "Payments", "owner": "Priya", "owner_role": "Tech lead" },
+    "invoicing": { "path": "services/invoicing", "team": "Payments", "owner": "Priya", "owner_role": "Tech lead" },
+    "orders": { "path": "services/orders", "team": "Fulfilment", "owner": "Marcus", "owner_role": "Tech lead" },
+    "shipping": { "path": "services/shipping", "team": "Fulfilment", "owner": "Marcus", "owner_role": "Tech lead" },
+    "auth": { "path": "services/auth", "team": "Platform", "owner": "Lena", "owner_role": "Tech lead" },
+    "notifications": { "path": "services/notifications", "team": "Platform", "owner": "Lena", "owner_role": "Tech lead" }
   },
+  "people": [
+    { "person_id": "elena", "name": "Elena", "role": "exec", "title": "Engineering VP", "team": "Engineering" },
+    { "person_id": "alex", "name": "Alex", "role": "lead", "title": "Tech lead", "team": "Storefront", "services": ["checkout", "cart"] },
+    { "person_id": "maya", "name": "Maya", "role": "developer", "title": "Developer", "team": "Storefront", "services": ["checkout"] },
+    { "person_id": "noah", "name": "Noah", "role": "developer", "title": "Developer", "team": "Storefront", "services": ["cart"] },
+    { "person_id": "priya", "name": "Priya", "role": "lead", "title": "Tech lead", "team": "Payments", "services": ["payments", "invoicing"] },
+    { "person_id": "ravi", "name": "Ravi", "role": "developer", "title": "Developer", "team": "Payments", "services": ["payments"] },
+    { "person_id": "mei", "name": "Mei", "role": "developer", "title": "Developer", "team": "Payments", "services": ["invoicing"] },
+    { "person_id": "marcus", "name": "Marcus", "role": "lead", "title": "Tech lead", "team": "Fulfilment", "services": ["orders", "shipping"] },
+    { "person_id": "jordan", "name": "Jordan", "role": "developer", "title": "Developer", "team": "Fulfilment", "services": ["orders"] },
+    { "person_id": "aisha", "name": "Aisha", "role": "developer", "title": "Developer", "team": "Fulfilment", "services": ["shipping"] },
+    { "person_id": "lena", "name": "Lena", "role": "lead", "title": "Tech lead", "team": "Platform", "services": ["auth", "notifications"] },
+    { "person_id": "sam", "name": "Sam", "role": "developer", "title": "Developer", "team": "Platform", "services": ["auth"] },
+    { "person_id": "omar", "name": "Omar", "role": "developer", "title": "Developer", "team": "Platform", "services": ["notifications"] },
+    { "person_id": "david", "name": "David", "role": "pm", "title": "Product manager", "team": "Storefront", "services": ["checkout"] }
+  ],
   "ignore_routes": ["/healthz"]
 }

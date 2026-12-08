@@ -24,13 +24,13 @@ def test_doc_fix_end_to_end(container):
 def test_code_fix_for_broken_call(container):
     wf = container.workflow
     wf.scan()
-    item = find(wf, "Broken call")
+    item = find(wf, "Broken call: POST /v1/refunds")
     wf.decide(item.id, "update_code")
     wf.send(item.id)
     wf.approve(item.id)
     client = (container.settings.codebase / "services/checkout/app/clients/payments_client.py").read_text()
     assert '"/v2/refunds"' in client and '"/v1/refunds"' not in client
-    assert not any(i.title.startswith("Broken call") and i.state != "resolved" for i in wf.list())
+    assert not any(i.title.startswith("Broken call: POST /v1/refunds") and i.state != "resolved" for i in wf.list())
 
 
 def test_dismissal_survives_rescan_and_restart(container, tmp_path):
@@ -50,7 +50,7 @@ def test_issue_when_no_code_patch(container):
     wf.scan()
     item = find(wf, "RefundAccepted fields")
     rec = wf.decide(item.id, "update_code")
-    assert rec.state == "issue_open" and rec.issue.team == "Payments Platform"
+    assert rec.state == "issue_open" and rec.issue.team == "Payments"
 
 
 def test_reset_restores_files(container):

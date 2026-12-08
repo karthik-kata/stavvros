@@ -10,3 +10,4 @@ dist/
 .env.*
 # runtime state (decisions + pristine copy of acme-shop)
 .stavvros-data/
+!.env.example

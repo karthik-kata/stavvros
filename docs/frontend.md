@@ -15,7 +15,13 @@ React 18 + TypeScript + Vite 5 + Tailwind 3 + Cytoscape 3 + lucide-react. Dev se
 | `components/RepoPicker.tsx` | Top-bar repository switcher: list with open-drift counts, add a folder or git URL, remove. Last choice saved as `drift-repo` |
 | `components/ScanStatus.tsx` | "Scanned 2 min ago" + Scan button; popover with the pipeline numbers (AST facts, parser/LLM claims, LLM calls per task, results) |
 | `components/SystemMap.tsx` | Secondary view. Cytoscape graph laid out in columns: docs on top, one column per service with its routes below. Nodes show only a heading; clicking expands a card with details and the node's drifts |
-| `components/Assistant.tsx` | Secondary view. Ask a task, see the drift warnings and facts `/api/context` returns, optionally the raw payload |
+| `components/Overview.tsx` | Health per team (home for leadership) |
+| `components/PersonPicker.tsx` | "View as" switcher, kept per browser tab (`?as=<person_id>` opens a tab as someone) |
+| `components/Inbox.tsx` | Requests addressed to the current person, with an unread count |
+| `components/Flag.tsx` | "This is wrong" form |
+| `components/SourceEditor.tsx` | Under Evidence: editor and GitHub links, in-app edit with preview |
+| `components/FeedbackButton.tsx`, `Help.tsx`, `Popover.tsx` | Feedback with CSV export; glossary and shortcuts |
+| `glossary.ts`, `components/Term.tsx` | One definition per term. `Term` makes a label explain itself on click (dotted underline) without adding text to the screen; Help lists the same entries. A new finding kind needs an entry in `KIND_TERMS` |
 | `components/ui.tsx` | Severity and state labels/colours, `Disclosure`, `CodeExcerpt`, `Spinner`, time helpers |
 | `tailwind.config.js` | Dark theme. Colour tokens (RGB channels live as CSS variables in `index.css`; `onink` = text on an `ink` fill): `ink`, `muted`, `line`, `canvas`, `panel`, `sunken`, `accent`, `drift`, `crit`, `warn`, `ok`. Fonts: Bricolage Grotesque (display), IBM Plex Sans, IBM Plex Mono (Google Fonts, system fallbacks) |
 | `src/index.css` | `btn`, `btn-primary`, `btn-ghost`, `chip`, `eyebrow`, `card`, `codebox` component classes |
@@ -43,9 +49,15 @@ User research said the earlier UI had too much text for a quick look. Each level
 | 2 | Show me | Doc and code excerpts with highlighted lines, owners, callers, link to the map | `Disclosure "Evidence"` (closed) |
 | 3 | Can I trust it? | Reasoning, step list (Parser / AST / LLM), engine, confidence, rule, fingerprint; history | `Disclosure "How Stavvros found this"`, `"History"` (closed) |
 
-After a decision the action area becomes the drafted change (diff, reviewer, Send / Edit / Change decision), then a three-step progress strip (Decided → With reviewer → Merged) with one sentence about what AI assistants are told meanwhile.
+After a decision the action area becomes the drafted change (diff, reviewer, Send / Edit / Change decision), then a three-step progress strip (Decided → With reviewer → Merged) with one sentence about what happens next.
 
 Guidelines: keep level 0–1 text to what is listed above; put anything new in level 2 or 3. Value labels per finding kind live in `SIDE_LABELS` in `DriftView.tsx`.
+
+## Roles and density
+
+The server sends `viewer` with each drift (why it concerns this person, next step, allowed actions); the UI only displays it. A drift sits in "To decide" if it is open or waits on the viewer (a report to settle, a fix to approve). Product managers get "Spec says / Product does", closed evidence and no rule details. Leadership starts on Overview.
+
+**Density** (saved as `drift-density`): Compact is the hierarchy above. Detailed adds a values line to each row and opens Evidence. It exists so the two can be compared with users (`docs/user-testing/`).
 
 ## Known quirk
 

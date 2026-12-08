@@ -2,11 +2,17 @@
 
 Finds places where docs and code disagree, using the Python AST together with an LLM, and tracks what people decide to do about each one.
 
-It scans `../acme-shop`, a mock five-service FastAPI codebase with 12 planted drifts, and serves the drift UI in `../drift-ui`.
+It scans `../acme-shop`, a mock eight-service FastAPI codebase with 23 planted drifts, and serves the drift UI in `../drift-ui`.
 
 ## Run it
 
-You need Python 3.10+ and Node 18+. Use two terminals.
+You need Python 3.10+ and Node 18+. From the repository root, one command sets up whatever is missing and starts both parts (Ctrl+C stops them):
+
+```bash
+./start.sh
+```
+
+`./start.sh --new-snapshot` also makes Reset return to `acme-shop` as it is at that moment. Or run the two parts yourself in two terminals:
 
 ```bash
 # 1. Backend (port 8100)
@@ -44,6 +50,10 @@ Each finding records how it was found (rule, engine, confidence, reasoning, the 
 
 Findings have stable fingerprints. Decisions are saved in `.stavvros-data/stavvros.db`, so a dismissal survives rescans and restarts. A drift is resolved when a rescan no longer finds it.
 
+## Using Gemini
+
+Copy `.env.example` to `.env` in this folder, paste your key after `GEMINI_API_KEY=`, and restart. Details, data-use warning and settings: [`../docs/llm.md`](../docs/llm.md#gemini-llmgeminipy).
+
 ## Swapping the model
 
 All LLM work goes through one interface:
@@ -59,7 +69,7 @@ class LLMBackend(ABC):
 
 The mock (`llm/mock.py`) is deterministic and needs no network.
 
-To use a real model, write one class and point `STAVVROS_LLM` at it. Two sketches follow. Neither has been run: the repo only ships the mock, so test any real backend before relying on it.
+To use a real model, write one class and point `STAVVROS_LLM` at it. Two sketches follow. Neither has been run, so test any such backend before relying on it.
 
 **Claude API** (`pip install anthropic`, set `ANTHROPIC_API_KEY`). Check Anthropic's docs for current model IDs.
 
@@ -119,27 +129,19 @@ In code and tests, pass an instance instead: `build_container(llm=ClaudeBackend(
 | --- | --- | --- |
 | `STAVVROS_CODEBASE` | `../acme-shop` | First repository, registered on first start (the demo). More are added from the UI or `POST /api/repos`. |
 | `STAVVROS_DATA` | `.stavvros-data` | Decisions, the pristine snapshot, drafted diffs, issues, LLM cache |
-| `STAVVROS_LLM` | `stavvros_drift.llm.mock:MockLLM` | `module:Class` of the model backend |
+| `STAVVROS_LLM` | the stand-in, or Gemini when `GEMINI_API_KEY` is set | `module:Class` of the model backend |
+| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_SUMMARIES` | — | See `.env.example` |
 | `STAVVROS_LLM_CACHE` | `1` | Cache real-model answers on disk (the mock is never cached) |
-| `STAVVROS_USER` | `Alex` | Name recorded on decisions |
+| `STAVVROS_USER` | `Alex` | Name recorded on decisions made without a person |
+| `STAVVROS_IDENTITY` | `stavvros_drift.identity:ViewAsIdentity` | Who is asking; replace with a real login |
+| `STAVVROS_RISK` | `stavvros_drift.risk.rules:RuleRiskScorer` | Danger ranking |
+| `STAVVROS_ORIGINS` / `STAVVROS_HOSTS` | the local UI / localhost | Who may call the API |
 
 `stavvros.json` lists each service's folder, team and owner, the docs folder, and routes to ignore (such as `/healthz`).
 
 ## API
 
-| Method | Path | |
-| --- | --- | --- |
-| GET | `/api/drifts` | Inbox: one short row per drift |
-| GET | `/api/drifts/{id}` | Full record: values, evidence, detection, actions, drafted fixes, history |
-| POST | `/api/drifts/{id}/decision` | `{action: update_doc \| update_code \| dismiss, reason?}` |
-| POST | `/api/drifts/{id}/send` | Send the drafted change for review, optionally with `edited` lines |
-| POST | `/api/drifts/{id}/approve` | Stand-in for the reviewer merging: writes the change and rescans |
-| POST | `/api/drifts/{id}/reopen` | Undo a decision that has not been merged |
-| POST | `/api/scan` · GET `/api/scan` | Run a scan · last scan report |
-| GET | `/api/claims` | Doc claims that matched the code, and ones that could not be checked |
-| GET | `/api/graph` | Services, routes, docs and drift edges for the system map |
-| POST | `/api/context` | `{question}`: what an AI assistant would get (the planned MCP tool) |
-| POST | `/api/reset` | Restore the codebase and clear decisions |
+See [`docs/api.md`](../docs/api.md).
 
 ## Planted drifts in acme-shop
 
@@ -156,5 +158,10 @@ In code and tests, pass an instance instead: `build_container(llm=ClaudeBackend(
 | Notifications doc: emails on `payments.refund.requested`; no subscriber | AST: event subscriptions |
 | `POST /auth/impersonate` exists and the security policy says it must be listed | AST + LLM triage |
 | Two checkout routes with no doc at all | AST + LLM triage |
+| Checkout's charge request lacks `currency`, which payments now requires | AST: call body vs request model |
+| Checkout reads `payment_status` from an order, which has no such field | AST: response reads vs response model |
+| Checkout calls a route payments marked deprecated | AST: `deprecated=True` |
+| Notifications reads `customer_email` from an event that carries only `refund_id` | AST: listener vs publisher |
+| Notifications waits for `orders.order.shipped`, which nothing publishes | AST: subscribers vs publishers |
 
 The same scan confirms 23 claims that do match (for example the $500 refund cap, the 12-character password minimum, and the required `Idempotency-Key` header).

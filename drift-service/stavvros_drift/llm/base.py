@@ -32,6 +32,9 @@ class LLMBackend(ABC):
     #: Shown in scan reports and the UI.
     name: str = "unnamed-llm"
 
+    #: Tasks this backend leaves to the built-in templates, to save calls.
+    local_tasks: frozenset = frozenset()
+
     @abstractmethod
     def generate(self, prompt: Prompt) -> str:
         """Return the model's answer as a JSON string matching `prompt.schema`."""
@@ -40,3 +43,7 @@ class LLMBackend(ABC):
 
 class LLMError(RuntimeError):
     """The model returned something that does not match the schema."""
+
+
+class LLMUnavailable(LLMError):
+    """The model cannot be used right now (bad key, quota, network). Trying again at once is pointless."""

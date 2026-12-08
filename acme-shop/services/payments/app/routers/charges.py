@@ -11,6 +11,7 @@ async def create_charge(body: ChargeRequest):
     ...
 
 
-@router.get("/{charge_id}", response_model=Charge)
+@router.get("/{charge_id}", response_model=Charge, deprecated=True)
 async def get_charge(charge_id: str):
+    """Being replaced by the ledger service. Do not add new callers."""
     ...

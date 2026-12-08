@@ -1,9 +1,9 @@
 ---
 title: Authentication security policy
 kind: policy
-owner: Sam
-owner_role: Security lead
-team: Identity
+owner: Lena
+owner_role: Tech lead
+team: Platform
 services: [auth]
 ---
 

@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import prompts
-from .base import LLMBackend, LLMError, Prompt
+from ..units import UNITS
+from .base import LLMBackend, LLMError, LLMUnavailable, Prompt
+from .mock import MockLLM
 
 
 def _check(schema: dict[str, Any], value: Any, path: str = "$") -> None:
@@ -28,8 +30,28 @@ def _check(schema: dict[str, Any], value: Any, path: str = "$") -> None:
             raise LLMError(f"{path} should be an array")
         for i, item in enumerate(value):
             _check(schema.get("items", {}), item, f"{path}[{i}]")
-    elif "enum" in schema and value not in schema["enum"]:
-        raise LLMError(f"{path} must be one of {schema['enum']}")
+    elif "enum" in schema:
+        if value not in schema["enum"]:
+            raise LLMError(f"{path} must be one of {schema['enum']}")
+    elif t == "string" and not isinstance(value, str):
+        raise LLMError(f"{path} should be a string")
+    elif t in ("number", "integer") and (isinstance(value, bool) or not isinstance(value, (int, float))):
+        raise LLMError(f"{path} should be a number")
+    elif t == "boolean" and not isinstance(value, bool):
+        raise LLMError(f"{path} should be true or false")
+
+
+def _usable(v: dict[str, Any]) -> bool:
+    """Whether a claimed value has what its type needs. A model may leave parts out."""
+    t = v.get("type")
+    if t == "quantity":
+        v.setdefault("bound", "exact")
+        return isinstance(v.get("amount"), (int, float)) and v.get("unit") in UNITS
+    if t == "bool":
+        return isinstance(v.get("value"), bool)
+    if t in ("header", "guard"):
+        return bool(v.get("name"))
+    return t == "absence"
 
 
 class Reasoner:
@@ -46,11 +68,16 @@ class Reasoner:
             except json.JSONDecodeError:
                 self._cache = {}
 
+    def uses_model(self, task: str) -> bool:
+        return task not in self.backend.local_tasks
+
     def reset_counters(self) -> None:
         self.calls.clear()
         self.cache_hits = 0
 
     def _run(self, p: Prompt) -> dict[str, Any]:
+        if not self.uses_model(p.task):
+            return json.loads(MockLLM().generate(p))
         key = hashlib.sha256(f"{self.backend.name}|{p.task}|{json.dumps(p.inputs, sort_keys=True, default=str)}".encode()).hexdigest()
         if key in self._cache:
             self.cache_hits += 1
@@ -58,16 +85,19 @@ class Reasoner:
         last: Exception | None = None
         for _ in range(self.retries + 1):
             self.calls[p.task] += 1
-            raw = self.backend.generate(p)
             try:
+                raw = self.backend.generate(p)
                 text = raw.strip()
                 if text.startswith("```"):
                     text = text.strip("`").split("\n", 1)[1] if "\n" in text else text
                 out = json.loads(text)
                 _check(p.schema, out)
                 self._cache[key] = out
+                self.save()      # a slow scan that is interrupted keeps what it paid for
                 return out
-            except (json.JSONDecodeError, LLMError) as e:
+            except LLMUnavailable:
+                raise
+            except Exception as e:  # a bad answer, or the backend itself failed
                 last = e
         raise LLMError(f"{self.backend.name} gave an invalid answer for {p.task}: {last}")
 
@@ -78,7 +108,9 @@ class Reasoner:
 
     # Tasks ------------------------------------------------------------------
     def extract_claims(self, doc_title: str, section: str, lines: list[tuple[int, str]]) -> list[dict[str, Any]]:
-        return self._run(prompts.extract_claims(doc_title, section, lines))["claims"]
+        claims = self._run(prompts.extract_claims(doc_title, section, lines))["claims"]
+        known = {n for n, _ in lines}
+        return [c for c in claims if c["line"] in known and _usable(c["value"])]
 
     def judge(self, claim: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]:
         return self._run(prompts.judge_claim(claim, candidates))

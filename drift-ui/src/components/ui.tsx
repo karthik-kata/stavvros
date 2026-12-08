@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { Category, DriftState, Excerpt, Severity } from '../types';
+import type { Category, DriftState, Engine, Excerpt, Severity } from '../types';
 
 export const SEV_LABEL: Record<Severity, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
 export const SEV_BAR: Record<Severity, string> = { critical: 'bg-crit', high: 'bg-drift', medium: 'bg-warn', low: 'bg-line' };
@@ -13,9 +13,13 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 };
 export const STATE_LABEL: Record<DriftState, string> = {
   open: 'Needs a decision', change_drafted: 'Fix drafted', in_review: 'In review', issue_open: 'Issue open',
-  resolved: 'Resolved', dismissed: 'Dismissed',
+  resolved: 'Resolved', dismissed: 'Dismissed', disputed: 'Reported as wrong', invalid: 'Marked wrong',
 };
-export const isActive = (s: DriftState) => s === 'open' || s === 'change_drafted' || s === 'in_review' || s === 'issue_open';
+export const isActive = (s: DriftState) => s === 'open' || s === 'change_drafted' || s === 'in_review' || s === 'issue_open' || s === 'disputed';
+/** How much to trust a result, in words. */
+export const certainty = (e: Engine) => (e === 'ast' ? 'Exact check' : 'Interpreted, verify it');
+/** Backend placeholders, said plainly. */
+export const plain = (v: string) => (v === '(none)' || v === '(none removed)' || v === '(none added)' ? 'Nothing' : v);
 
 export function SeverityChip({ severity }: { severity: Severity }) {
   return <span className={`chip ${SEV_CHIP[severity]}`}>{SEV_LABEL[severity].toUpperCase()}</span>;

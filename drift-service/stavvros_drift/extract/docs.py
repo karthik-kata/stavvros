@@ -152,8 +152,17 @@ def _table_claims(doc: Doc, section: str, header_line: int, header: list[str], r
 from .python_ast import SKIP_DIRS  # noqa: E402
 
 
-def parse_docs(root: Path, docs_dir: str) -> list[Doc]:
+def parse_docs(root: Path, docs_dir: str, failed: list[str] | None = None) -> list[Doc]:
     base = root / docs_dir
     if not base.is_dir():
         return []
-    return [parse_doc(root, p) for p in sorted(base.rglob("*.md")) if not SKIP_DIRS.intersection(p.relative_to(base).parts)]
+    docs: list[Doc] = []
+    for p in sorted(base.rglob("*.md")):
+        if SKIP_DIRS.intersection(p.relative_to(base).parts):
+            continue
+        try:
+            docs.append(parse_doc(root, p))
+        except (OSError, UnicodeDecodeError, ValueError, IndexError, KeyError):
+            if failed is not None:
+                failed.append(str(p.relative_to(root)))
+    return docs

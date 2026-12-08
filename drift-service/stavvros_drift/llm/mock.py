@@ -241,7 +241,24 @@ class MockLLM(LLMBackend):
             "event_not_produced": "Nothing publishes this event, so listeners never fire.",
             "undocumented_route": f.get("reason") or "Nobody outside the owning team knows this route exists.",
             "broken_call": f"{f.get('caller', 'The caller')} gets a 404 every time; the request never reaches {f.get('target', 'the service')}.",
+            "request_mismatch": (f"{f.get('target')} rejects the request, so {f.get('caller')} cannot complete it."
+                                 if f.get("missing") else f"{f.get('target')} ignores it, so what {f.get('caller')} meant to send is lost."),
+            "response_mismatch": (f"{f.get('caller')} fails when it reads the response." if f.get("hard")
+                                  else f"{f.get('caller')} always gets nothing, so whatever depends on it never happens."),
+            "deprecated_call": f"It works today, but breaks when {f.get('target')} removes the route.",
+            "event_payload_mismatch": (f"{f.get('caller')} fails every time this event arrives." if f.get("hard")
+                                       else f"{f.get('caller')} always gets nothing for it."),
+            "event_no_publisher": f"{f.get('caller')} never runs.",
         }.get(k, "")
+        titles = {
+            "request_mismatch": (f"Request missing {f.get('missing')}: {f.get('endpoint')}" if f.get("missing")
+                                 else f"Request field ignored: {f.get('unknown')}"),
+            "response_mismatch": f"Response has no {f.get('missing')}: {f.get('endpoint')}",
+            "deprecated_call": f"Deprecated call: {f.get('endpoint')}",
+            "event_payload_mismatch": f"Event is missing {f.get('missing')}: {f.get('topic')}",
+            "event_no_publisher": f"Nothing publishes {f.get('topic')}",
+        }
+        title = titles.get(k, title)
         if k == "fields_changed" and d == "(none)":
             n = len([x for x in c.split(",") if x.strip()])
             title = f"{subj}: {n} field{'s' if n != 1 else ''} not in the doc"

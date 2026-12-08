@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..units import UNITS
 from .base import Prompt
 
 SYSTEM_BASE = (
@@ -94,7 +95,12 @@ def extract_claims(doc_title: str, section: str, lines: list[tuple[int, str]]) -
             "limits, time windows, rates, sizes, feature switches, required headers, permission rules, and "
             "statements that something never happens. Skip goals, metrics, plans and opinions. "
             "For each claim give the line number, a short subject, 3-6 lower-case keywords a programmer would "
-            "use in identifiers for it (e.g. 'window', 'days', 'max', 'limit'), and the value with its unit."
+            "use in identifiers for it (e.g. 'window', 'days', 'max', 'limit'), and the value with its unit. "
+            "Value types: 'quantity' needs amount, bound and unit, where unit is one of " + ", ".join(UNITS) + " "
+            "(use 'order' for a plain count, and skip the claim if no unit fits); 'bool' needs value, true when "
+            "the doc says the thing is supported; 'header' needs name and value=true when it is required; 'guard' "
+            "needs name, the state that blocks an action (e.g. 'shipped'); 'absence' is for 'never calls other "
+            "services' and needs name='http_call'. Quote each claim exactly as written."
         ),
         user=f"Document: {doc_title}\nSection: {section}\n\n" + "\n".join(f"{n}: {t}" for n, t in lines),
         schema=EXTRACT_SCHEMA,
@@ -111,7 +117,9 @@ def judge_claim(claim: dict[str, Any], candidates: list[dict[str, Any]]) -> Prom
             "found by static analysis (constants, route parameters, guard conditions, outbound calls). "
             "Pick the single fact that settles the claim. Convert units before comparing. "
             "Return 'match', 'drift', or 'no_evidence' when none of the facts is about this claim. "
-            "Give both values in plain words (e.g. '30 days' and '14 days') and one or two sentences of reasoning."
+            "Give both values in short plain words (e.g. '30 days' and '14 days'; 'enabled' and 'disabled'), "
+            "a confidence from 0 to 1, and one or two sentences of reasoning. evidence_fact_id must be an id from "
+            "the list, or null."
         ),
         user="Claim:\n" + _block(claim) + "\n\nCode facts:\n" + _block(candidates),
         schema=JUDGE_SCHEMA,
